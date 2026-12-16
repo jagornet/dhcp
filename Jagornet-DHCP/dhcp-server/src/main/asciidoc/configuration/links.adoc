@@ -8,9 +8,17 @@ configuration elements can be specified within the link including filters, polic
 and options.
 
 ==== DHCPv4 Links
-For DHCPv4, the link is determined by the 'giAddr' field of the DHCPv4 request 
-header. If the 'giAddr' field is zero, then the link is determined by the IP address 
+For DHCPv4, the link is determined by default using the `giAddr` field of the DHCPv4 request 
+header. If the `giAddr` field is zero, then the link is determined by the IP address 
 assigned to the IPv4 broadcast interface provided to the server at startup.
+
+When the global `v4.subnetSelection` policy is enabled (`true`), the server checks for 
+explicit subnet selection options in the request before falling back to `giAddr` or the 
+local interface address:
+
+. **Subnet Selection Option (Option 118, RFC 3011)** – checked first and takes precedence if present.
+. **Relay Agent Information Link Selection Sub-option (Option 82, Sub-option 5, RFC 3527)** – used if Option 118 is not present.
+. **`giAddr` or local interface address** – standard fallback when neither option is present.
 
 ===== DHCPv4 Link Example
 .xml
