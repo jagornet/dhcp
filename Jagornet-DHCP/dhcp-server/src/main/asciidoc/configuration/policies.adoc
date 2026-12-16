@@ -108,7 +108,7 @@ _expert_ policies can be adjusted if necessary.
 
 ==== Policy: binding.manager.offerExpiration (Offer Expiration)
 - Name: `binding.manager.offerExpiration`
-- Default: `12000`
+- Default: `120000`
 - Description: Number of milliseconds after which an offered IP address is considered expired and returned to the free pool if the client does not complete the lease request.
 - Hierarchy: global
 
@@ -116,6 +116,12 @@ _expert_ policies can be adjusted if necessary.
 - Name: `binding.manager.deleteOldBindings`
 - Default: `false`
 - Description: Flag indicating whether the server should permanently delete lease bindings upon expiration, or keep the binding record in the database marked as expired.
+- Hierarchy: global
+
+==== Policy: binding.manager.reconcilePoolsOnStartup (Reconcile Pools On Startup)
+- Name: `binding.manager.reconcilePoolsOnStartup`
+- Default: `true`
+- Description: Flag indicating whether the server should reconcile existing lease bindings in the database against the configured address and prefix pools on startup, removing any bindings that fall outside the configured pools.
 - Hierarchy: global
 
 === Dynamic DNS Update Policies
@@ -383,7 +389,7 @@ The following policies configure DHCPv4-specific behaviors and filtering.
 - Name: `v4.ignoredMacAddrs`
 - Default: `000000000000, FFFFFFFFFFFF`
 - Description: Comma-separated list of client MAC addresses that the DHCPv4 server will silently ignore.
-- Hierarchy: all
+- Hierarchy: global
 
 ==== Policy: v4.excludedMacAddrsFile (Excluded MAC Addresses File)
 - Name: `v4.excludedMacAddrsFile`
@@ -402,6 +408,18 @@ The following policies configure DHCPv4-specific behaviors and filtering.
 - Default: `3600`
 - Description: Default lease duration in seconds granted to DHCPv4 clients when no client lease time is requested (Option 51).
 - Hierarchy: all
+
+==== Policy: v4.subnetSelection (Subnet Selection)
+- Name: `v4.subnetSelection`
+- Default: `false`
+- Description: Enables DHCPv4 subnet selection using the Subnet Selection Option (Option 118, RFC 3011) or the Relay Agent Information Link Selection Sub-option (Option 82, Sub-option 5, RFC 3527). When enabled, Option 118 takes precedence over Option 82 Sub-option 5, and both override the standard `giaddr` or local interface address used for link lookup.
+- Hierarchy: global
+
+==== Policy: v4.serverIdOverride (Server Identifier Override)
+- Name: `v4.serverIdOverride`
+- Default: `false`
+- Description: Enables the Relay Agent Information Server Identifier Override Sub-option (Option 82, Sub-option 11, RFC 5107). When enabled and present in a relayed DHCPv4 request, the server uses the sub-option IP address as the Server Identifier (Option 54) in its replies and accepts subsequent client requests targeting that override address.
+- Hierarchy: global, link, linkFilter
 
 ==== Policy: v4.pingCheckTimeout (Ping Check Timeout)
 - Name: `v4.pingCheckTimeout`
