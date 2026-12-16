@@ -40,6 +40,7 @@ import org.slf4j.LoggerFactory;
 import com.jagornet.dhcp.server.config.DhcpServerPolicies;
 import com.jagornet.dhcp.server.config.DhcpServerPolicies.Property;
 import com.jagornet.dhcp.server.db.DhcpLease;
+import com.jagornet.dhcp.server.rest.JerseyRestServer;
 import com.jagornet.dhcp.server.rest.api.ObjectMapperContextResolver;
 import com.jagornet.dhcp.server.util.MtlsConfig;
 
@@ -428,7 +429,7 @@ public class JerseyRestClient {
 	
 	public static void main(String[] args) {
 		String host = "localhost";
-		int port = Integer.parseInt(DhcpServerPolicies.Property.HA_PEER_PORT.value());
+		int port = JerseyRestServer.HTTPS_SERVER_PORT;
 		String api = "dhcpserverstatus";
 		String format = null;
 		
