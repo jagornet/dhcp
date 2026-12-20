@@ -1,3 +1,9 @@
 # IDE and editor files
 .vscode/
 .DS_Store
+
+# Python / pytest
+__pycache__/
+*.py[cod]
+.pytest_cache/
+

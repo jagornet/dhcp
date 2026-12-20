@@ -1,0 +1,51 @@
+name: DHCP E2E (ip netns)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ "develop" ]
+  pull_request:
+    branches: [ "develop" ]
+
+jobs:
+  e2e-dhcp:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: "21"
+          distribution: "temurin"
+          cache: maven
+
+      - name: Build Jagornet DHCP distribution
+        working-directory: ./Jagornet-DHCP
+        run: mvn -B package -DskipTests --file pom.xml
+
+      - name: Extract distribution
+        run: |
+          mkdir -p e2e-dist
+          tar -xzf Jagornet-DHCP/dhcp-dist/target/jagornet-dhcp-*.tar.gz -C e2e-dist --strip-components=1
+
+      - name: Install networking test tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            iproute2 isc-dhcp-relay isc-dhcp-client tcpdump python3-pytest
+
+      - name: Run netns DHCPv4/DHCPv6 E2E tests
+        env:
+          JAGORNET_DHCP_HOME: ${{ github.workspace }}/e2e-dist
+          E2E_LOG_DIR: ${{ github.workspace }}/e2e-logs
+        run: sudo -E pytest -v tests/e2e/test_dhcp_netns.py
+
+      - name: Upload daemon logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dhcp-e2e-logs
+          path: e2e-logs/
