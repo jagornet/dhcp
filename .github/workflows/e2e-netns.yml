@@ -10,6 +10,7 @@ on:
 jobs:
   e2e-dhcp:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
 
     steps:
       - name: Checkout repository
@@ -34,8 +35,10 @@ jobs:
       - name: Install networking test tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
             iproute2 isc-dhcp-relay isc-dhcp-client tcpdump python3-pytest
+          sudo systemctl stop isc-dhcp-relay || true
+          sudo systemctl disable isc-dhcp-relay || true
 
       - name: Run netns DHCPv4/DHCPv6 E2E tests
         env:
