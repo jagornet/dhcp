@@ -25,7 +25,7 @@ CONFIG_PATH = Path(__file__).resolve().parent / "dhcpserver-e2e.yaml"
 NAMESPACES = ["ns-dhcp", "ns-relay", "ns-local", "ns-remote20", "ns-remote30"]
 BRIDGES = ["br-srv", "br-sub20", "br-sub30"]
 VETHS = ["v-dhcp", "v-local", "v-r-srv", "v-r-20", "v-c-20", "v-r-30", "v-c-30"]
-DHCLIENT_NO_RESOLV_HOOK = Path("/etc/dhcp/dhclient-enter-hooks.d/jagornet-e2e-no-resolv")
+DHCLIENT_NO_RESOLV_HOOK = Path("/etc/dhcp/dhclient-enter-hooks.d/zzz-jagornet-e2e-no-resolv")
 
 
 def run(cmd, ns=None, check=True, timeout=60):
