@@ -49,10 +49,9 @@ jobs:
       - name: Verify runner health after netns tests
         if: always()
         run: |
+          set -o pipefail
           echo "=== /etc/resolv.conf ==="
           cat /etc/resolv.conf
-          echo "=== /etc/dhcp/dhclient-enter-hooks.d ==="
-          ls -la /etc/dhcp/dhclient-enter-hooks.d/ || true
           echo "=== Remaining netns / bridges / dhc procs ==="
           ip netns list
           ip link show type bridge

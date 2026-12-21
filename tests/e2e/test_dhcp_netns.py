@@ -25,7 +25,18 @@ CONFIG_PATH = Path(__file__).resolve().parent / "dhcpserver-e2e.yaml"
 NAMESPACES = ["ns-dhcp", "ns-relay", "ns-local", "ns-remote20", "ns-remote30"]
 BRIDGES = ["br-srv", "br-sub20", "br-sub30"]
 VETHS = ["v-dhcp", "v-local", "v-r-srv", "v-r-20", "v-c-20", "v-r-30", "v-c-30"]
-DHCLIENT_NO_RESOLV_HOOK = Path("/etc/dhcp/dhclient-enter-hooks.d/zzz-jagornet-e2e-no-resolv")
+CLIENT_IFACE = "cli0"
+DHCLIENT_HOOKS = (
+    # Runs before Ubuntu's `resolved-enter` hook so DNS vars are cleared first
+    Path("/etc/dhcp/dhclient-enter-hooks.d/00-jagornet-e2e-no-resolv"),
+    # Runs last to override any hook that redefines make_resolv_conf()
+    Path("/etc/dhcp/dhclient-enter-hooks.d/zzz-jagornet-e2e-no-resolv"),
+)
+DHCLIENT_HOOK_BODY = (
+    "make_resolv_conf() { :; }\n"
+    "unset new_domain_name_servers new_domain_name new_domain_search "
+    "new_dhcp6_name_servers new_dhcp6_domain_search\n"
+)
 
 
 def run(cmd, ns=None, check=True, timeout=60):
@@ -156,7 +167,8 @@ def cleanup():
         run(["ip", "link", "del", veth], check=False)
     for br in BRIDGES:
         run(["ip", "link", "del", br], check=False)
-    DHCLIENT_NO_RESOLV_HOOK.unlink(missing_ok=True)
+    for hook in DHCLIENT_HOOKS:
+        hook.unlink(missing_ok=True)
 
 
 @pytest.fixture(scope="module")
@@ -170,10 +182,11 @@ def dhcp_lab(tmp_path_factory):
     procs = []
 
     try:
-        # Prevent dhclient-script inside namespaces from overwriting the host's /etc/resolv.conf
-        # (ip netns isolates the network stack, not the filesystem).
-        DHCLIENT_NO_RESOLV_HOOK.parent.mkdir(parents=True, exist_ok=True)
-        DHCLIENT_NO_RESOLV_HOOK.write_text("make_resolv_conf() { :; }\n")
+        # Prevent dhclient-script and Ubuntu's resolved hooks inside namespaces from
+        # mutating the host's /etc/resolv.conf or systemd-resolved via D-Bus.
+        for hook in DHCLIENT_HOOKS:
+            hook.parent.mkdir(parents=True, exist_ok=True)
+            hook.write_text(DHCLIENT_HOOK_BODY)
 
         # 1. Create bridges (virtual L2 switches) & network namespaces
         for br in BRIDGES:
@@ -194,15 +207,17 @@ def dhcp_lab(tmp_path_factory):
             run(["ip", "link", "set", "lo", "up"], ns=ns)
 
         # 2. Wire up veth patch cables
+        # Client namespaces use CLIENT_IFACE ("cli0") rather than "eth0" so they never
+        # collide with the host runner's primary "eth0" in systemd-resolved.
         add_veth("v-dhcp", "eth0", "ns-dhcp", "br-srv")
-        add_veth("v-local", "eth0", "ns-local", "br-srv")
+        add_veth("v-local", CLIENT_IFACE, "ns-local", "br-srv")
         add_veth("v-r-srv", "eth-srv", "ns-relay", "br-srv")
 
         add_veth("v-r-20", "eth-20", "ns-relay", "br-sub20")
-        add_veth("v-c-20", "eth0", "ns-remote20", "br-sub20")
+        add_veth("v-c-20", CLIENT_IFACE, "ns-remote20", "br-sub20")
 
         add_veth("v-r-30", "eth-30", "ns-relay", "br-sub30")
-        add_veth("v-c-30", "eth0", "ns-remote30", "br-sub30")
+        add_veth("v-c-30", CLIENT_IFACE, "ns-remote30", "br-sub30")
 
         # 3. Assign static IPs on Jagornet DHCP server + return routes to relayed subnets
         run(["ip", "addr", "add", "10.10.0.2/24", "dev", "eth0"], ns="ns-dhcp")
@@ -307,11 +322,11 @@ def test_client_leases(dhcp_lab, client_ns, expected_v4_cidr, expected_v6_cidr):
             "dhclient", "-4", "-1", "-v",
             "-lf", f"/var/lib/dhcp/dhclient4-{client_ns}.leases",
             "-pf", f"/run/dhclient4-{client_ns}.pid",
-            "eth0",
+            CLIENT_IFACE,
         ],
         ns=client_ns,
     )
-    v4_ips = get_ips(client_ns, "eth0", family="inet")
+    v4_ips = get_ips(client_ns, CLIENT_IFACE, family="inet")
     assert any(ip in ipaddress.ip_network(expected_v4_cidr) for ip in v4_ips), (
         f"{client_ns}: expected IPv4 in {expected_v4_cidr}, got {v4_ips}"
     )
@@ -322,11 +337,11 @@ def test_client_leases(dhcp_lab, client_ns, expected_v4_cidr, expected_v6_cidr):
             "dhclient", "-6", "-1", "-v",
             "-lf", f"/var/lib/dhcp/dhclient6-{client_ns}.leases",
             "-pf", f"/run/dhclient6-{client_ns}.pid",
-            "eth0",
+            CLIENT_IFACE,
         ],
         ns=client_ns,
     )
-    v6_ips = get_ips(client_ns, "eth0", family="inet6")
+    v6_ips = get_ips(client_ns, CLIENT_IFACE, family="inet6")
     assert any(ip in ipaddress.ip_network(expected_v6_cidr) for ip in v6_ips), (
         f"{client_ns}: expected IPv6 in {expected_v6_cidr}, got {v6_ips}"
     )
