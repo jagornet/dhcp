@@ -25,6 +25,7 @@ CONFIG_PATH = Path(__file__).resolve().parent / "dhcpserver-e2e.yaml"
 NAMESPACES = ["ns-dhcp", "ns-relay", "ns-local", "ns-remote20", "ns-remote30"]
 BRIDGES = ["br-srv", "br-sub20", "br-sub30"]
 VETHS = ["v-dhcp", "v-local", "v-r-srv", "v-r-20", "v-c-20", "v-r-30", "v-c-30"]
+DHCLIENT_NO_RESOLV_HOOK = Path("/etc/dhcp/dhclient-enter-hooks.d/jagornet-e2e-no-resolv")
 
 
 def run(cmd, ns=None, check=True, timeout=60):
@@ -155,6 +156,7 @@ def cleanup():
         run(["ip", "link", "del", veth], check=False)
     for br in BRIDGES:
         run(["ip", "link", "del", br], check=False)
+    DHCLIENT_NO_RESOLV_HOOK.unlink(missing_ok=True)
 
 
 @pytest.fixture(scope="module")
@@ -168,6 +170,11 @@ def dhcp_lab(tmp_path_factory):
     procs = []
 
     try:
+        # Prevent dhclient-script inside namespaces from overwriting the host's /etc/resolv.conf
+        # (ip netns isolates the network stack, not the filesystem).
+        DHCLIENT_NO_RESOLV_HOOK.parent.mkdir(parents=True, exist_ok=True)
+        DHCLIENT_NO_RESOLV_HOOK.write_text("make_resolv_conf() { :; }\n")
+
         # 1. Create bridges (virtual L2 switches) & network namespaces
         for br in BRIDGES:
             run(["ip", "link", "add", br, "type", "bridge"])
