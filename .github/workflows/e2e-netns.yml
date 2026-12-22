@@ -73,8 +73,7 @@ jobs:
       - name: Build Jagornet DHCP Docker image
         working-directory: ./Jagornet-DHCP
         run: |
-          mvn -B install -DskipTests -pl dhcp-core -am --file pom.xml
-          mvn -B package jib:dockerBuild -pl dhcp-server -Dskip.jib=false -DskipTests \
+          mvn -B package jib:dockerBuild -pl dhcp-server -am -Dskip.jib=false -DskipTests \
             -Djib.to.image=jagornet/dhcp-server:e2e --file pom.xml
 
       - name: Install networking test tools
