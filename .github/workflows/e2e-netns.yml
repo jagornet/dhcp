@@ -8,7 +8,8 @@ on:
     branches: [ "develop" ]
 
 jobs:
-  e2e-dhcp:
+  e2e-dist:
+    name: E2E (tarball distribution)
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
@@ -50,5 +51,49 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: dhcp-e2e-logs
+          name: dhcp-e2e-dist-logs
+          path: e2e-logs/
+
+  e2e-docker:
+    name: E2E (Docker image)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: "21"
+          distribution: "temurin"
+          cache: maven
+
+      - name: Build Jagornet DHCP Docker image
+        working-directory: ./Jagornet-DHCP
+        run: |
+          mvn -B install -DskipTests -pl dhcp-core -am --file pom.xml
+          mvn -B package jib:dockerBuild -pl dhcp-server -Dskip.jib=false -DskipTests \
+            -Djib.to.image=jagornet/dhcp-server:e2e --file pom.xml
+
+      - name: Install networking test tools
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            iproute2 isc-dhcp-relay isc-dhcp-client tcpdump python3-pytest
+          sudo systemctl stop isc-dhcp-relay || true
+          sudo systemctl disable isc-dhcp-relay || true
+
+      - name: Run netns DHCPv4/DHCPv6 E2E tests against Docker image
+        env:
+          JAGORNET_DOCKER_IMAGE: jagornet/dhcp-server:e2e
+          E2E_LOG_DIR: ${{ github.workspace }}/e2e-logs
+        run: sudo -E pytest -v tests/e2e/test_dhcp_netns.py
+
+      - name: Upload daemon logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dhcp-e2e-docker-logs
           path: e2e-logs/

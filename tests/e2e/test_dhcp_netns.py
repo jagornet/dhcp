@@ -26,6 +26,8 @@ NAMESPACES = ["ns-dhcp", "ns-relay", "ns-local", "ns-remote20", "ns-remote30"]
 BRIDGES = ["br-srv", "br-sub20", "br-sub30"]
 VETHS = ["v-dhcp", "v-local", "v-r-srv", "v-r-20", "v-c-20", "v-r-30", "v-c-30"]
 CLIENT_IFACE = "cli0"
+DOCKER_NET_CONTAINER = "jagornet-e2e-net"
+DOCKER_SRV_CONTAINER = "jagornet-e2e-srv"
 DHCLIENT_HOOKS = (
     # Runs before Ubuntu's `resolved-enter` hook so DNS vars are cleared first
     Path("/etc/dhcp/dhclient-enter-hooks.d/00-jagornet-e2e-no-resolv"),
@@ -123,12 +125,12 @@ def resolve_jagornet_home(tmp_path_factory):
     raise FileNotFoundError(f"Could not locate bin/dhcpserver after extracting {tarballs[-1]}")
 
 
-def wait_for_udp_ports(ns, ports, proc, timeout=25):
-    """Wait until all specified UDP ports are bound inside `ns` or `proc` exits."""
+def wait_for_udp_ports(ns, ports, is_alive, timeout=25):
+    """Wait until all specified UDP ports are bound inside `ns` or server exits."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        if proc.poll() is not None:
-            raise RuntimeError(f"Jagornet DHCP exited prematurely with code {proc.returncode}")
+        if not is_alive():
+            raise RuntimeError("Jagornet DHCP exited prematurely before binding UDP ports")
         out = run(["ss", "-uln"], ns=ns).stdout
         if all(f":{port} " in out or f":{port}\n" in out for port in ports):
             return
@@ -136,7 +138,15 @@ def wait_for_udp_ports(ns, ports, proc, timeout=25):
     raise TimeoutError(f"Timed out waiting for UDP ports {ports} in {ns}")
 
 
+def docker_container_running(name):
+    res = run(["docker", "inspect", "-f", "{{.State.Running}}", name], check=False)
+    return res.returncode == 0 and res.stdout.strip() == "true"
+
+
 def cleanup():
+    if shutil.which("docker"):
+        run(["docker", "rm", "-f", DOCKER_SRV_CONTAINER, DOCKER_NET_CONTAINER], check=False)
+
     # Kill any backgrounded dhclient daemons so old namespaces & veth pairs are released
     for client_ns in ("ns-local", "ns-remote20", "ns-remote30"):
         for proto in ("4", "6"):
@@ -154,6 +164,10 @@ def cleanup():
     run(["pkill", "-9", "-f", "dhclient[46]-ns-"], check=False)
 
     for ns in NAMESPACES:
+        ns_path = Path("/var/run/netns") / ns
+        if ns_path.is_symlink():
+            ns_path.unlink(missing_ok=True)
+            continue
         pids_out = run(["ip", "netns", "pids", ns], check=False).stdout
         for line in pids_out.splitlines():
             if line.strip().isdigit():
@@ -173,10 +187,15 @@ def cleanup():
 
 @pytest.fixture(scope="module")
 def dhcp_lab(tmp_path_factory):
-    """Build the 3-bridge netns topology and start Jagornet DHCP + DHCPv4/v6 relays."""
+    """Build the 3-bridge netns topology and start Jagornet DHCP + DHCPv4/v6 relays.
+
+    Runs Jagornet from the built distribution tarball by default, or from a Docker
+    image when JAGORNET_DOCKER_IMAGE is set.
+    """
     log_dir = Path(os.environ.get("E2E_LOG_DIR", tmp_path_factory.mktemp("dhcp_logs")))
     log_dir.mkdir(parents=True, exist_ok=True)
-    jagornet_home = resolve_jagornet_home(tmp_path_factory)
+    docker_image = os.environ.get("JAGORNET_DOCKER_IMAGE", "").strip()
+    jagornet_home = None if docker_image else resolve_jagornet_home(tmp_path_factory)
 
     cleanup()
     procs = []
@@ -193,8 +212,28 @@ def dhcp_lab(tmp_path_factory):
             run(["ip", "link", "add", br, "type", "bridge"])
             run(["ip", "link", "set", br, "up"])
 
+        if docker_image:
+            # Anchor container provides the network namespace that Jagornet will share
+            # via --network=container:..., allowing us to configure eth0 before startup.
+            run(
+                [
+                    "docker", "run", "-d",
+                    "--name", DOCKER_NET_CONTAINER,
+                    "--network", "none",
+                    "busybox:stable", "sleep", "3600",
+                ],
+                timeout=300,
+            )
+            anchor_pid = run(
+                ["docker", "inspect", "-f", "{{.State.Pid}}", DOCKER_NET_CONTAINER]
+            ).stdout.strip()
+            netns_dir = Path("/var/run/netns")
+            netns_dir.mkdir(parents=True, exist_ok=True)
+            (netns_dir / "ns-dhcp").symlink_to(f"/proc/{anchor_pid}/ns/net")
+
         for ns in NAMESPACES:
-            run(["ip", "netns", "add", ns])
+            if not (docker_image and ns == "ns-dhcp"):
+                run(["ip", "netns", "add", ns])
             # Disable IPv6 DAD so link-local and global addresses are usable immediately
             run(
                 [
@@ -241,23 +280,43 @@ def dhcp_lab(tmp_path_factory):
             run(["ip", "addr", "add", ip4, "dev", iface], ns="ns-relay")
             run(["ip", "-6", "addr", "add", ip6, "dev", iface, "nodad"], ns="ns-relay")
 
-        # 5. Start Jagornet DHCP inside ns-dhcp
-        jagornet_env = os.environ.copy()
-        jagornet_env["JAGORNET_DHCP_HOME"] = str(jagornet_home)
-        jagornet_cmd = [
-            str(jagornet_home / "bin" / "dhcpserver"),
-            "-c", str(CONFIG_PATH),
-            "-4b", "eth0",
-            "-6m", "eth0",
-            "-ga", "none",
-            "-ha", "none",
-        ]
-        jagornet_proc, jagornet_out = spawn(
-            jagornet_cmd, "ns-dhcp", log_dir / "jagornet-stdout.log", env=jagornet_env
-        )
-        procs.append((jagornet_proc, jagornet_out))
-
-        wait_for_udp_ports("ns-dhcp", (67, 547), jagornet_proc)
+        # 5. Start Jagornet DHCP inside ns-dhcp (Docker container or local distribution)
+        if docker_image:
+            run(
+                [
+                    "docker", "run", "-d",
+                    "--name", DOCKER_SRV_CONTAINER,
+                    "--network", f"container:{DOCKER_NET_CONTAINER}",
+                    "-v", f"{CONFIG_PATH}:/app/config/dhcpserver-e2e.yaml:ro",
+                    "-v", f"{log_dir}:/app/log",
+                    docker_image,
+                    "-c", "/app/config/dhcpserver-e2e.yaml",
+                    "-4b", "eth0",
+                    "-6m", "eth0",
+                    "-ga", "none",
+                    "-ha", "none",
+                ],
+                timeout=300,
+            )
+            wait_for_udp_ports(
+                "ns-dhcp", (67, 547), lambda: docker_container_running(DOCKER_SRV_CONTAINER)
+            )
+        else:
+            jagornet_env = os.environ.copy()
+            jagornet_env["JAGORNET_DHCP_HOME"] = str(jagornet_home)
+            jagornet_cmd = [
+                str(jagornet_home / "bin" / "dhcpserver"),
+                "-c", str(CONFIG_PATH),
+                "-4b", "eth0",
+                "-6m", "eth0",
+                "-ga", "none",
+                "-ha", "none",
+            ]
+            jagornet_proc, jagornet_out = spawn(
+                jagornet_cmd, "ns-dhcp", log_dir / "jagornet-stdout.log", env=jagornet_env
+            )
+            procs.append((jagornet_proc, jagornet_out))
+            wait_for_udp_ports("ns-dhcp", (67, 547), lambda: jagornet_proc.poll() is None)
 
         # 6. Start DHCPv4 and DHCPv6 relays inside ns-relay
         # Use -iu (upstream) on eth-srv and -id (downstream) on eth-20/eth-30 so
@@ -296,10 +355,14 @@ def dhcp_lab(tmp_path_factory):
                 proc.kill()
             log_file.close()
 
-        # Copy Jagornet's log4j2 file into E2E_LOG_DIR so CI uploads it on failure
-        server_log = jagornet_home / "log" / "dhcpserver.log"
-        if server_log.is_file():
-            shutil.copy2(server_log, log_dir / "dhcpserver.log")
+        if docker_image:
+            docker_logs = run(["docker", "logs", DOCKER_SRV_CONTAINER], check=False)
+            (log_dir / "jagornet-stdout.log").write_text(docker_logs.stdout + docker_logs.stderr)
+        elif jagornet_home:
+            # Copy Jagornet's log4j2 file into E2E_LOG_DIR so CI uploads it on failure
+            server_log = jagornet_home / "log" / "dhcpserver.log"
+            if server_log.is_file():
+                shutil.copy2(server_log, log_dir / "dhcpserver.log")
 
         cleanup()
 
