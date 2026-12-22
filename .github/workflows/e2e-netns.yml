@@ -42,10 +42,10 @@ jobs:
           sudo systemctl disable isc-dhcp-relay || true
 
       - name: Run netns DHCPv4/DHCPv6 E2E tests
-        env:
-          JAGORNET_DHCP_HOME: ${{ github.workspace }}/e2e-dist
-          E2E_LOG_DIR: ${{ github.workspace }}/e2e-logs
-        run: sudo -E pytest -v tests/e2e/test_dhcp_netns.py
+        run: |
+          sudo JAGORNET_DHCP_HOME="${{ github.workspace }}/e2e-dist" \
+            E2E_LOG_DIR="${{ github.workspace }}/e2e-logs" \
+            pytest -v tests/e2e/test_dhcp_netns.py
 
       - name: Upload daemon logs on failure
         if: failure()
@@ -85,10 +85,10 @@ jobs:
           sudo systemctl disable isc-dhcp-relay || true
 
       - name: Run netns DHCPv4/DHCPv6 E2E tests against Docker image
-        env:
-          JAGORNET_DOCKER_IMAGE: jagornet/dhcp-server:e2e
-          E2E_LOG_DIR: ${{ github.workspace }}/e2e-logs
-        run: sudo -E pytest -v tests/e2e/test_dhcp_netns.py
+        run: |
+          sudo JAGORNET_DOCKER_IMAGE="jagornet/dhcp-server:e2e" \
+            E2E_LOG_DIR="${{ github.workspace }}/e2e-logs" \
+            pytest -v tests/e2e/test_dhcp_netns.py
 
       - name: Upload daemon logs on failure
         if: failure()
